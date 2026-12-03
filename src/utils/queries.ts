@@ -269,6 +269,7 @@ fragment Activity on ActivityFeedItem {
   redactedExternalAccountNumber
   opposingAccountId
   status
+  unifiedStatus
   subType
   type
   strikePrice

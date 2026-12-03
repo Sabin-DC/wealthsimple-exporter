@@ -42,6 +42,7 @@ export function createMockActivity(overrides?: Partial<Activity>): Activity {
     redactedExternalAccountNumber: null,
     opposingAccountId: null,
     status: 'settled',
+    unifiedStatus: 'COMPLETED',
     subType: null,
     type: 'DEPOSIT',
     strikePrice: null,

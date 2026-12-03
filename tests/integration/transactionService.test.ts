@@ -14,6 +14,7 @@ import {
   mockBuyActivity,
   mockSellActivity,
   mockDepositActivity,
+  mockCreditCardPurchase,
   mockRejectedActivity,
   mockLegacyTransfer,
 } from '../fixtures/mockData';
@@ -215,6 +216,49 @@ describe('Transaction Service Integration Tests', () => {
       expect(result.find((t) => t.description.includes('rejected'))).toBeUndefined();
     });
 
+    it('should omit an authorized credit-card purchase without omitting a settled purchase before it', async () => {
+      const pendingAuthorization = createMockActivity({
+        canonicalId: 'pending-credit-card-authorization',
+        type: 'CREDIT_CARD',
+        subType: 'PURCHASE',
+        status: 'authorized',
+        unifiedStatus: 'PENDING',
+        amountSign: 'DEBIT',
+        amount: '126.96',
+        spendMerchant: 'Paypal',
+        occurredAt: '2026-10-01T15:00:00Z',
+      });
+      const settledPurchase = {
+        ...mockCreditCardPurchase,
+        canonicalId: 'settled-credit-card-purchase',
+        status: 'settled',
+        unifiedStatus: 'COMPLETED',
+        spendMerchant: 'Amazon.ca',
+        occurredAt: '2026-10-01T14:00:00Z',
+      };
+
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        json: async () => wrapInActivitiesResponse([pendingAuthorization, settledPurchase], false),
+      });
+
+      const result = await fetchTransactions(
+        'credit-card-123',
+        mockToken,
+        new Map(),
+        '2026-09-01',
+        '2026-10-02',
+        'credit_card'
+      );
+
+      expect(result).toHaveLength(1);
+      expect(result[0]).toMatchObject({
+        id: 'settled-credit-card-purchase',
+        description: 'Amazon.ca',
+        amount: -45.99,
+      });
+    });
+
     it('should filter out LEGACY_TRANSFER activities', async () => {
       const mockActivities = [mockBuyActivity, mockLegacyTransfer, mockDepositActivity];
 
@@ -276,8 +320,32 @@ describe('Transaction Service Integration Tests', () => {
       expect(body.variables.first).toBe(50);
       expect(body.variables.orderBy).toBe('OCCURRED_AT_DESC');
       expect(body.variables.condition.accountIds).toEqual(['account-123']);
-      expect(body.variables.condition.startDate).toBe('2024-01-01');
-      expect(body.variables.condition.endDate).toBe('2024-12-31');
+      expect(body.variables.condition.startDate).toBe(
+        new Date(2024, 0, 1, 0, 0, 0, 0).toISOString()
+      );
+      expect(body.variables.condition.endDate).toBe(
+        new Date(2024, 11, 31, 23, 59, 59, 999).toISOString()
+      );
+    });
+
+    it('should include the full local end date for transactions after midnight UTC', async () => {
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        json: async () => wrapInActivitiesResponse([], false),
+      });
+
+      await fetchTransactions('credit-card-123', mockToken, new Map(), '2026-09-02', '2026-10-02');
+
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+      const endDate = new Date(body.variables.condition.endDate);
+
+      expect(endDate.getFullYear()).toBe(2026);
+      expect(endDate.getMonth()).toBe(9);
+      expect(endDate.getDate()).toBe(2);
+      expect(endDate.getHours()).toBe(23);
+      expect(endDate.getMinutes()).toBe(59);
+      expect(endDate.getSeconds()).toBe(59);
+      expect(endDate.getMilliseconds()).toBe(999);
     });
 
     it('should use current date as endDate when not provided', async () => {

@@ -104,6 +104,7 @@ export interface Activity {
   redactedExternalAccountNumber: string | null;
   opposingAccountId: string | null;
   status: string;
+  unifiedStatus?: string | null;
   subType: string | null;
   type: string;
   strikePrice: string | null;

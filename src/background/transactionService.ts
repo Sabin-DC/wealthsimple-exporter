@@ -16,8 +16,26 @@ import type {
 const GRAPHQL_URL = 'https://my.wealthsimple.com/graphql';
 const TOKEN_INFO_URL = 'https://api.production.wealthsimple.com/v1/oauth/v2/token/info';
 
-const EXCLUDED_STATUSES = new Set(['rejected', 'cancelled', 'expired']);
+// Credit-card authorizations use status "authorized" and unifiedStatus "PENDING".
+// Keep both status representations for compatibility with other activity variants.
+const EXCLUDED_STATUSES = new Set(['authorized', 'pending', 'rejected', 'cancelled', 'expired']);
+const EXCLUDED_UNIFIED_STATUSES = new Set(['pending']);
 const EXCLUDED_TYPES = new Set(['LEGACY_TRANSFER']);
+
+function localDateBoundary(date: string, endOfDay: boolean): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(
+    year,
+    month - 1,
+    day,
+    endOfDay ? 23 : 0,
+    endOfDay ? 59 : 0,
+    endOfDay ? 59 : 0,
+    endOfDay ? 999 : 0
+  ).toISOString();
+}
 
 /**
  * Generate headers for GraphQL requests
@@ -115,7 +133,10 @@ export async function fetchTransactions(
     accountType === 'credit-card' ||
     accountId.includes('credit-card');
 
-  const effectiveEndDate = endDate ?? new Date().toISOString();
+  const effectiveStartDate = startDate ? localDateBoundary(startDate, false) : null;
+  const effectiveEndDate = endDate
+    ? localDateBoundary(endDate, true)
+    : new Date().toISOString();
 
   while (hasNextPage) {
     const response = await fetch(GRAPHQL_URL, {
@@ -129,7 +150,7 @@ export async function fetchTransactions(
           cursor,
           condition: {
             accountIds: [accountId],
-            startDate: startDate ?? null,
+            startDate: effectiveStartDate,
             endDate: effectiveEndDate,
           },
           orderBy: 'OCCURRED_AT_DESC',
@@ -150,11 +171,19 @@ export async function fetchTransactions(
     const connection = json.data.activityFeedItems;
     const activities = connection.edges.map((edge) => edge.node);
 
-    // Filter out rejected/cancelled/expired and legacy transfers
+    // Filter out pending and terminal activity, plus legacy transfers.
     const filtered = activities.filter((a) => {
       const status = (a.status ?? '').toLowerCase();
+      const unifiedStatus = (a.unifiedStatus ?? '').toLowerCase();
       const type = (a.type ?? '').toUpperCase();
-      return !EXCLUDED_TYPES.has(type) && !EXCLUDED_STATUSES.has(status);
+      const subType = (a.subType ?? '').toUpperCase();
+      const isCreditCardHold = type === 'CREDIT_CARD' && subType === 'HOLD';
+      return (
+        !isCreditCardHold &&
+        !EXCLUDED_TYPES.has(type) &&
+        !EXCLUDED_STATUSES.has(status) &&
+        !EXCLUDED_UNIFIED_STATUSES.has(unifiedStatus)
+      );
     });
 
     allActivities.push(...filtered);
@@ -438,4 +467,3 @@ export function normalizeTransaction(
     price: price,
   };
 }
-
